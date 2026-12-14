@@ -6,13 +6,10 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import db
+import ui
 
 st.set_page_config(page_title="Genovesa Optimiza", page_icon="🥩", layout="wide")
-st.markdown("""<style>
-div.stButton > button {min-height: 3.2rem; font-size: 1.05rem; font-weight: 600; width: 100%;}
-.st-key-menu button {min-height: 6rem;} .st-key-menu button p {font-size: 1.35rem;}
-.tarjeta {padding: .8rem 1rem; border-radius: .6rem; border: 1px solid #ddd; margin-bottom: .5rem;}
-</style>""", unsafe_allow_html=True)
+ui.estilo()
 
 c = db.init()
 P = db.PARAM
@@ -61,14 +58,16 @@ PAGINAS = ["Inicio", "Porcionado", "Polivalencia", "Empaque E1", "Indicadores"]
 if "pag" not in st.session_state:
     st.session_state.pag = "Inicio"
 with st.sidebar:
-    st.title("🥩 Genovesa Optimiza")
-    st.caption("Mostrador de carnes y embutidos · Av. Bolognesi, Tacna · uso interno del personal")
-    st.session_state.pag = st.radio("Ir a", PAGINAS, index=PAGINAS.index(st.session_state.pag))
+    ui.logo_sidebar()
+    ICON = {"Inicio": ":material/home:", "Porcionado": ":material/timer:", "Polivalencia": ":material/groups:",
+            "Empaque E1": ":material/inventory_2:", "Indicadores": ":material/monitoring:"}
+    st.session_state.pag = st.radio("Ir a", PAGINAS, index=PAGINAS.index(st.session_state.pag),
+                                    format_func=lambda p: f"{ICON[p]}  {p}", label_visibility="collapsed")
     st.divider()
     st.caption("Datos de demostración (simulados, no son de la empresa)")
-    if st.button("Cargar 14 días de ejemplo"):
+    if st.button("Cargar 14 días de ejemplo", icon=":material/cloud_download:", width="stretch"):
         db.borrar_demo(c); db.cargar_demo(c); st.rerun()
-    if st.button("Borrar datos de ejemplo"):
+    if st.button("Borrar datos de ejemplo", icon=":material/delete:", width="stretch"):
         db.borrar_demo(c); st.rerun()
 
 
@@ -77,22 +76,39 @@ def ir(p):
 
 
 pag = st.session_state.pag
+ui.barra_superior()
 
 # ---------------- INICIO ----------------
 if pag == "Inicio":
     st.title("Genovesa Optimiza")
     st.write("Registro rápido para el personal del mostrador. El cliente no usa la aplicación.")
-    a, b = st.container(key="menu").columns(2)
-    a.button("🔪  Porcionado\n(cronómetro y fichas)", on_click=ir, args=("Porcionado",))
-    b.button("👥  Polivalencia\n(quién cubre cada tarea)", on_click=ir, args=("Polivalencia",))
-    a.button("📦  Empaque E1\n(empaque mínimo)", on_click=ir, args=("Empaque E1",))
-    b.button("📊  Indicadores\n(y temperatura)", on_click=ir, args=("Indicadores",))
+    MODS = [("Porcionado", "content_cut", "#8e44d9", "Porcionado", "Cronómetro y fichas de corte estándar", "Registro rápido"),
+            ("Polivalencia", "groups", "#2f5bd8", "Polivalencia", "Quién cubre cada tarea del mostrador", "Ver cobertura"),
+            ("Empaque E1", "inventory_2", "#a0522d", "Empaque E1", "Empaque mínimo: envoltura sin bandeja", "Registrar empaque"),
+            ("Indicadores", "monitoring", "#139a74", "Indicadores", "Avance de la propuesta y temperatura", "Ver reportes")]
+    cols = st.columns(2)
+    for k, (pg, icono, color, tt, ds, chip) in enumerate(MODS):
+        with cols[k % 2].container(key=f"mod_{k}"):
+            ui.modulo(icono, color, tt, ds)
+            st.button(chip + "  →", key=f"go_{k}", on_click=ir, args=(pg,))
     m = matriz(); cob, idx = cobertura(m)
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Tareas cubiertas por 2 o más trabajadores (sin el encargado)", f"{idx:.0%}")
-    k2.metric("Tareas que dependen de 1 persona", int((cob["Personas aptas"] <= 1).sum()))
+    em = q("SELECT bandeja FROM empaques"); co = q("SELECT duracion FROM cortes WHERE comparable=1")
+    crit = int((cob["Personas aptas"] <= 1).sum())
     hoy = datetime.now().date().isoformat()
-    k3.metric("Cortes registrados hoy", c.execute("SELECT COUNT(*) FROM cortes WHERE substr(inicio,1,10)=?", (hoy,)).fetchone()[0])
+    n_hoy = c.execute("SELECT COUNT(*) FROM cortes WHERE substr(inicio,1,10)=?", (hoy,)).fetchone()[0]
+    st.write("")
+    k1, k2, k3 = st.columns(3)
+    ui.tarjeta(k1, "Tareas cubiertas por 2 o más trabajadores", f"{idx:.0%}", "(sin contar al encargado)", ring=idx)
+    ui.tarjeta(k2, "Tareas que dependen de 1 persona", crit, "Riesgo si alguien falta", "#c62828" if crit else "#15803d",
+               "Atención requerida" if crit else "Sin riesgo", "am" if crit else "vd")
+    ui.tarjeta(k3, "Cortes registrados hoy", n_hoy, "Con el cronómetro", chip="Sin registros hoy" if not n_hoy else "En curso")
+    st.write("")
+    st.subheader("Avance de la propuesta de mejora")
+    sinb = (em.bandeja == 0).mean() if len(em) else None
+    av = ui.avance(4.0, 3.0, co.duracion.mean()) if len(co) else None
+    k1, k2 = st.columns(2)
+    ui.tarjeta(k1, "E1 · Despachos sin bandeja", f"{sinb:.0%}" if sinb is not None else "—", "Meta: 100 % de despachos", ring=sinb)
+    ui.tarjeta(k2, "B3 · Avance hacia el corte de 3 min", f"{av:.0%}" if av is not None else "—", "De 4 min (línea base) a 3 min", ring=av)
 
 # ---------------- PORCIONADO ----------------
 elif pag == "Porcionado":
@@ -187,14 +203,18 @@ elif pag == "Polivalencia":
             c.commit(); st.success("Matriz guardada"); st.rerun()
     with t2:
         cob, idx = cobertura(m, meta=meta, con_encargado=ce)
-        a, b = st.columns(2)
-        a.metric("Índice de cobertura", f"{idx:.0%}", help=f"% de tareas con al menos {meta} personas aptas")
-        b.metric("Tareas críticas (0 o 1 persona)", int((cob["Personas aptas"] <= 1).sum()))
+        a, b, _ = st.columns([1, 1, 2])
+        ui.anillo(a, idx, f"{idx:.0%}", "Índice de cobertura", f"tareas con {meta} o más aptos", "COBERTURA")
+        crit = int((cob["Personas aptas"] <= 1).sum())
+        ui.tarjeta(b, "Tareas críticas (0 o 1 persona)", crit, "necesitan entrenamiento cruzado", "#c62828" if crit else "#15803d")
         st.dataframe(cob.style.map(color_riesgo, subset=["Riesgo"]), hide_index=True, width="stretch")
     with t3:
         aus = st.multiselect("¿Quién falta?", list(m.columns), format_func=nombre)
         cob, idx = cobertura(m, aus, meta, ce)
         sin = cob[cob["Personas aptas"] == 0]
+        if aus:
+            a, _ = st.columns([1, 3])
+            ui.anillo(a, idx, f"{idx:.0%}", "Cobertura con la ausencia", f"faltan {len(aus)}", "COBERTURA")
         if not aus:
             st.info("Elige uno o más trabajadores para ver qué tareas quedan sin cubrir.")
         elif len(sin):
@@ -247,7 +267,7 @@ elif pag == "Empaque E1":
         if peso > st.session_state.get("peso_doble", 2.0) and rec == "Film":
             rec = "Doble film"
         emp = "Bandeja con film" if pidio else rec
-        st.markdown(f"<div class='tarjeta' style='background:{'#fef3c7' if pidio else '#c6f6d5'}'>"
+        st.markdown(f"<div class='tarjeta-k' style='background:{'#fef3c7' if pidio else '#dcfce7'};border-left:6px solid {'#d97706' if pidio else '#16a34a'}'>"
                     f"<h3 style='margin:0'>Usar: {emp}</h3>"
                     f"<p style='margin:0'>{'Excepción a E1 por pedido del cliente' if pidio else 'Empaque mínimo recomendado'}"
                     f" · material S/ {db.costo_empaque(pidio):.4f}</p></div>", unsafe_allow_html=True)
@@ -267,13 +287,17 @@ elif pag == "Empaque E1":
             n = len(e); sinb = int((e.bandeja == 0).sum())
             ahorro = sinb * (P["material_con_bandeja"] - P["material_sin_bandeja"])
             prom = e.costo.mean()
-            st.metric("Despachos registrados", n)
-            st.metric("% sin bandeja", f"{sinb / n:.0%}")
-            st.metric("Costo de material promedio", f"S/ {prom:.4f}", f"{prom - P['material_con_bandeja']:+.4f} frente a E0", delta_color="inverse")
-            st.metric("Ahorro acumulado en material", f"S/ {ahorro:,.2f}")
-            st.metric("Ahorro anual proyectado", f"S/ {(P['material_con_bandeja'] - prom) * P['despachos_anio']:,.0f}",
-                      help="(0,6646 − costo promedio) × 51 220 despachos al año. Con 100 % sin bandeja da S/ 21 512.")
-            st.metric("Incidencias por cada 100 despachos", f"{(e.incidencia != 'Ninguna').mean() * 100:.1f}")
+            r1, r2 = st.columns(2)
+            ui.anillo(r1, sinb / n, f"{sinb / n:.0%}", "Despachos sin bandeja", f"{n} despachos registrados", "E1")
+            av = ui.avance(P["material_con_bandeja"], P["material_sin_bandeja"], prom)
+            ui.anillo(r2, av, f"{av:.0%}", "Avance hacia S/ 0,2446", f"costo actual S/ {prom:.4f}", "AHORRO")
+            st.write("")
+            t1, t2 = st.columns(2)
+            ui.tarjeta(t1, "Ahorro acumulado en material", f"S/ {ahorro:,.2f}", "frente a usar bandeja siempre", "#15803d")
+            ui.tarjeta(t2, "Ahorro anual proyectado", f"S/ {(P['material_con_bandeja'] - prom) * P['despachos_anio']:,.0f}",
+                       "con 100 % sin bandeja: S/ 21 512", "#15803d")
+            st.write("")
+            ui.tarjeta(st, "Incidencias por cada 100 despachos", f"{(e.incidencia != 'Ninguna').mean() * 100:.1f}", "goteo, rotura o reclamo")
         else:
             st.info("Aún no hay despachos registrados.")
 
@@ -311,18 +335,32 @@ elif pag == "Indicadores":
     tab = pd.DataFrame([{"Indicador": n, "Línea base": fmt.format(b) if b is not None else "Sin registro",
                          "Meta": fmt.format(m) if m is not None else "Se mide",
                          "Valor actual": fmt.format(v) if v is not None else "—"} for n, b, m, v, fmt in filas])
+    rings = [
+        ("Material de empaque", "E1", ui.avance(0.6646, 0.2446, filas[0][3]), "de S/ 0,6646 a S/ 0,2446"),
+        ("Despachos sin bandeja", "E1", filas[1][3], "meta 100 %"),
+        ("Tiempo de porcionado", "B3", ui.avance(4.0, 3.0, filas[4][3]), "de 4 min a 3 min"),
+        ("Costo de porcionar", "B3", ui.avance(0.7748, 0.5380, filas[6][3]), "de S/ 0,7748 a S/ 0,5380"),
+        ("Temperatura en rango", "FRÍO", filas[8][3], "meta 100 %"),
+        ("Cobertura del personal", "EQUIPO", idx, "2 o más aptos por tarea"),
+    ]
+    for fila in (rings[:3], rings[3:]):
+        cols = st.columns(3)
+        for col, (et, arr, fr, sub) in zip(cols, fila):
+            ui.anillo(col, fr, f"{fr:.0%}" if fr is not None else "—", et, sub, arr)
+        st.write("")
+    st.caption("Los anillos de costo y tiempo muestran el avance desde la línea base hasta la meta del Trabajo N.° 4.")
     st.dataframe(tab, hide_index=True, width="stretch")
     g1, g2 = st.columns(2)
     if len(co):
         co["Día"] = co.inicio.str[:10]
         d = co.groupby("Día", as_index=False).duracion.mean()
-        fig = px.line(d, x="Día", y="duracion", markers=True, title="Tiempo medio de porcionado por día (min)")
+        fig = px.line(d, x="Día", y="duracion", markers=True, title="Tiempo medio de porcionado por día (min)", color_discrete_sequence=["#8e24d9"])
         fig.add_hline(y=3, line_dash="dash", annotation_text="Referencia 3 min")
         g1.plotly_chart(fig, width="stretch")
     if len(em):
         em["Día"] = em.fecha.str[:10]
         d = em.groupby("Día", as_index=False).costo.mean()
-        fig = px.bar(d, x="Día", y="costo", title="Costo de material de empaque por despacho (S/)")
+        fig = px.bar(d, x="Día", y="costo", title="Costo de material de empaque por despacho (S/)", color_discrete_sequence=["#2a2ee8"])
         fig.add_hline(y=0.2446, line_dash="dash", annotation_text="Meta E1")
         g2.plotly_chart(fig, width="stretch")
     if len(te):
